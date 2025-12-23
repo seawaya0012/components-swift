@@ -47,29 +47,34 @@ public final class AudioProcessor: ObservableObject, AudioRenderer {
         track?.remove(audioRenderer: self)
     }
 
+    // MARK: - Protocol conformance
     public nonisolated func render(pcmBuffer: AVAudioPCMBuffer) {
+        Task { @MainActor [weak self] in
+            await self?.renderOnMainActor(pcmBuffer: pcmBuffer)
+        }
+    }
+
+    // MARK: - MainActor implementation
+    @MainActor
+    private func renderOnMainActor(pcmBuffer: AVAudioPCMBuffer) async {
         let processor = self.processor
         let isCentered = self.isCentered
         let smoothingFactor = self.smoothingFactor
 
-        Task.detached { [weak self] in
-            guard let self else { return }
+        let processed = await processor.process(pcmBuffer: pcmBuffer)
+        guard var newBands = processed else { return }
 
-            let processed = await processor.process(pcmBuffer: pcmBuffer)
-            guard var newBands = processed else { return }
+        if isCentered {
+            newBands.sort(by: >)
+            newBands = Self.centerBands(newBands)
+        }
 
-            if isCentered {
-                newBands.sort(by: >)
-                newBands = Self.centerBands(newBands)
-            }
-
-            await MainActor.run {
-                self.bands = zip(self.bands, newBands).map { old, new in
-                    Self.smoothTransition(from: old, to: new, factor: smoothingFactor)
-                }
-            }
+        self.bands = zip(self.bands, newBands).map { old, new in
+            Self.smoothTransition(from: old, to: new, factor: smoothingFactor)
         }
     }
+
+
 
     // MARK: - Private
 
